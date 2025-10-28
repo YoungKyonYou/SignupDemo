@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8" />
+  <title>회원가입 – 단계별 인증(버튼만)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .section { border:1px solid #ddd; padding:16px; margin:12px 0; border-radius:8px; }
+    .hint { color:#555; font-size:0.9rem; margin-top:4px; }
+  </style>
+</head>
+<body th:with="currentStep=${signup.step}">
+<h2>회원가입 – 단계별 인증 (버튼만)</h2>
+<p>현재 단계(step): <strong th:text="${signup.step}">0</strong></p>
+
+<section class="section">
+  <h3>① 거주지 인증</h3>
+  <form th:action="@{/signup/step/address}" method="post" th:object="${signup}" data-step="0" class="step-form">
+    <input type="hidden" th:field="*{nonce}"/>
+    <button type="submit">거주지 인증</button>
+    <div class="hint" th:if="${signup.step > 0}">완료</div>
+  </form>
+</section>
+
+<section class="section">
+  <h3>② 본인 인증</h3>
+  <form th:action="@{/signup/step/identity}" method="post" th:object="${signup}" data-step="1" class="step-form">
+    <input type="hidden" th:field="*{nonce}"/>
+    <button type="submit">본인 인증</button>
+    <div class="hint" th:if="${signup.step > 1}">완료</div>
+  </form>
+</section>
+
+<section class="section">
+  <h3>③ 휴대폰 인증</h3>
+  <form th:action="@{/signup/step/phone}" method="post" th:object="${signup}" data-step="2" class="step-form">
+    <input type="hidden" th:field="*{nonce}"/>
+    <button type="submit">휴대폰 인증</button>
+    <div class="hint" th:if="${signup.step > 2}">완료</div>
+  </form>
+</section>
+
+<section class="section">
+  <h3>④ 주민번호 인증</h3>
+  <form th:action="@{/signup/step/rrn}" method="post" th:object="${signup}" data-step="3" class="step-form">
+    <input type="hidden" th:field="*{nonce}"/>
+    <button type="submit">주민번호 인증</button>
+    <div class="hint" th:if="${signup.step == 3}">모든 단계 완료</div>
+  </form>
+</section>
+
+<script th:inline="javascript">
+  (function(){
+    var currentStep = /*[[${signup.step}]]*/ 0;
+    var stepNames = ['거주지 인증', '본인 인증', '휴대폰 인증', '주민번호 인증'];
+
+    async function submitAjax(form) {
+      var action = form.getAttribute('action') || form.getAttribute('th:action');
+      var method = (form.getAttribute('method') || 'post').toUpperCase();
+      var fd = new FormData(form);
+      try {
+        const res = await fetch(action, {
+          method: method,
+          body: fd,
+          credentials: 'same-origin',
+          redirect: 'follow'
+        });
+        if (!res.ok) {
+          let msg;
+          if (res.status === 403) msg = '요청이 거절되었습니다. 단계 또는 nonce가 유효하지 않습니다.';
+          else if (res.status === 409) msg = '요청이 이미 처리되었습니다. 새로고침 후 다시 시도해주세요.';
+          else msg = '요청 처리 중 오류가 발생했습니다. (' + res.status + ')';
+          try { const text = await res.text(); if (text && text.trim().length > 0) { msg = text.trim().substring(0, 300); } } catch(e) {}
+          alert(msg);
+          return;
+        }
+        // 마지막 스텝(3) 성공 시 완료 페이지로 이동
+        if (parseInt(form.getAttribute('data-step'), 10) === 3) {
+          window.location.assign('/signup/complete');
+        } else {
+          // 그 외에는 현재 페이지 갱신
+          window.location.reload();
+        }
+      } catch (e) {
+        alert('네트워크 오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
+      }
+    }
+
+    document.querySelectorAll('.step-form').forEach(function(form){
+      form.addEventListener('submit', function(ev){
+        ev.preventDefault();
+        var targetStep = parseInt(form.getAttribute('data-step'), 10);
+        if (targetStep !== currentStep) {
+          if (targetStep > currentStep) {
+            alert(stepNames[currentStep] + '을 먼저 완료해주세요.');
+            return false;
+          } else {
+            alert('이미 진행된 단계입니다. 현재 단계로 계속 진행해주세요.');
+            return false;
+          }
+        }
+        submitAjax(form);
+      }, false);
+    });
+  })();
+</script>
+
+</body>
+</html>

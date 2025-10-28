@@ -1,0 +1,12 @@
+server:
+  port: 8080
+
+spring:
+  thymeleaf:
+    cache: false
+    mode: HTML
+
+app:
+  onboarding:
+    token-ttl-minutes: 10
+    hmac-secret: "dGhpc19pc19hX2RlbW9fMzJieXRlX2tleV9mb3JfSE1BQ1MyNTY="
