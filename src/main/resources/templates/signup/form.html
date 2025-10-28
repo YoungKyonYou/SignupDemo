@@ -7,43 +7,61 @@
     body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
     .section { border:1px solid #ddd; padding:16px; margin:12px 0; border-radius:8px; }
     .hint { color:#555; font-size:0.9rem; margin-top:4px; }
+    .row { display:flex; gap:8px; margin-top:8px; }
+    .row input { flex:1; padding:6px 8px; }
+    .dim { opacity:.6 }
   </style>
 </head>
 <body th:with="currentStep=${signup.step}">
 <h2>회원가입 – 단계별 인증 (버튼만)</h2>
 <p>현재 단계(step): <strong th:text="${signup.step}">0</strong></p>
 
-<section class="section">
+<section class="section" data-stepBox="0">
   <h3>① 거주지 인증</h3>
   <form th:action="@{/signup/step/address}" method="post" th:object="${signup}" data-step="0" class="step-form">
     <input type="hidden" th:field="*{nonce}"/>
+    <div class="row">
+      <input name="zipcode" placeholder="우편번호">
+      <input name="addr1"   placeholder="기본주소">
+      <input name="addr2"   placeholder="상세주소">
+    </div>
     <button type="submit">거주지 인증</button>
     <div class="hint" th:if="${signup.step > 0}">완료</div>
   </form>
 </section>
 
-<section class="section">
+<section class="section" data-stepBox="1">
   <h3>② 본인 인증</h3>
   <form th:action="@{/signup/step/identity}" method="post" th:object="${signup}" data-step="1" class="step-form">
     <input type="hidden" th:field="*{nonce}"/>
+    <div class="row">
+      <input name="name" placeholder="이름">
+      <input name="dob"  placeholder="생년월일(YYYYMMDD)">
+    </div>
     <button type="submit">본인 인증</button>
     <div class="hint" th:if="${signup.step > 1}">완료</div>
   </form>
 </section>
 
-<section class="section">
+<section class="section" data-stepBox="2">
   <h3>③ 휴대폰 인증</h3>
   <form th:action="@{/signup/step/phone}" method="post" th:object="${signup}" data-step="2" class="step-form">
     <input type="hidden" th:field="*{nonce}"/>
+    <div class="row">
+      <input name="phone" placeholder="휴대폰번호(숫자만)">
+    </div>
     <button type="submit">휴대폰 인증</button>
     <div class="hint" th:if="${signup.step > 2}">완료</div>
   </form>
 </section>
 
-<section class="section">
+<section class="section" data-stepBox="3">
   <h3>④ 주민번호 인증</h3>
   <form th:action="@{/signup/step/rrn}" method="post" th:object="${signup}" data-step="3" class="step-form">
     <input type="hidden" th:field="*{nonce}"/>
+    <div class="row">
+      <input name="rrn" placeholder="주민등록번호(입력 즉시 서버 저장/로그 금지)">
+    </div>
     <button type="submit">주민번호 인증</button>
     <div class="hint" th:if="${signup.step == 3}">모든 단계 완료</div>
   </form>
@@ -53,11 +71,46 @@
   (function(){
     var currentStep = /*[[${signup.step}]]*/ 0;
     var stepNames = ['거주지 인증', '본인 인증', '휴대폰 인증', '주민번호 인증'];
+    var sending = false;
+
+    function formToObject(form){
+      const obj = {};
+      new FormData(form).forEach((v,k)=>{ if(k !== 'nonce') obj[k]=v; });
+      return obj;
+    }
+
+    function shallowCopy(obj){ return JSON.parse(JSON.stringify(obj || {})); }
+
+    function saveReceiptHeader(res, step){
+      var header = 'X-Receipt-' + step;
+      var rcpt = res.headers.get(header);
+      if (rcpt) sessionStorage.setItem('rcpt'+step, rcpt);
+    }
+
+    function saveStepPayload(step, payload){
+      // 민감정보는 가능한 최소화(예: rrn은 마지막4자리만 남기는 등)
+      if (step === 3 && payload.rrn) {
+        const onlyDigits = (payload.rrn || '').replace(/\D/g,'');
+        payload.rrn_last4 = onlyDigits.slice(-4);
+        delete payload.rrn;
+      }
+      sessionStorage.setItem('step'+step, JSON.stringify(payload));
+    }
 
     async function submitAjax(form) {
+      if (sending) return;
+      sending = true;
+      form.classList.add('dim');
+
+      var step = parseInt(form.getAttribute('data-step'), 10);
       var action = form.getAttribute('action') || form.getAttribute('th:action');
       var method = (form.getAttribute('method') || 'post').toUpperCase();
       var fd = new FormData(form);
+
+      // 프런트 단의 원본 payload 저장(정규화는 서버에서 수행)
+      const payloadObj = formToObject(form);
+      saveStepPayload(step, shallowCopy(payloadObj));
+
       try {
         const res = await fetch(action, {
           method: method,
@@ -65,6 +118,7 @@
           credentials: 'same-origin',
           redirect: 'follow'
         });
+
         if (!res.ok) {
           let msg;
           if (res.status === 403) msg = '요청이 거절되었습니다. 단계 또는 nonce가 유효하지 않습니다.';
@@ -74,15 +128,52 @@
           alert(msg);
           return;
         }
-        // 마지막 스텝(3) 성공 시 완료 페이지로 이동
-        if (parseInt(form.getAttribute('data-step'), 10) === 3) {
+
+        // 서버가 내려준 영수증 저장
+        saveReceiptHeader(res, step);
+
+        if (step === 3) {
+          // === 최종 단계: receipts + payload 전송 ===
+          await finalizeSubmit();
           window.location.assign('/signup/complete');
         } else {
-          // 그 외에는 현재 페이지 갱신
           window.location.reload();
         }
       } catch (e) {
         alert('네트워크 오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
+      } finally {
+        sending = false;
+        form.classList.remove('dim');
+      }
+    }
+
+    async function finalizeSubmit(){
+      const body = {
+        step1: JSON.parse(sessionStorage.getItem('step0')||'{}'),
+        step2: JSON.parse(sessionStorage.getItem('step1')||'{}'),
+        step3: JSON.parse(sessionStorage.getItem('step2')||'{}'),
+        step4: JSON.parse(sessionStorage.getItem('step3')||'{}'),
+        rcpt1: sessionStorage.getItem('rcpt0'),
+        rcpt2: sessionStorage.getItem('rcpt1'),
+        rcpt3: sessionStorage.getItem('rcpt2'),
+        rcpt4: sessionStorage.getItem('rcpt3')
+      };
+
+      // receipts 모두 있어야 함
+      if (!body.rcpt1 || !body.rcpt2 || !body.rcpt3 || !body.rcpt4) {
+        throw new Error('영수증이 누락되었습니다. 처음부터 다시 진행해주세요.');
+      }
+
+      const res = await fetch('/signup/finalize', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        credentials: 'same-origin',
+        body: JSON.stringify(body)
+      });
+
+      if (!res.ok) {
+        const t = await res.text().catch(()=> '');
+        throw new Error('finalize 실패: ' + (t || res.status));
       }
     }
 
@@ -102,6 +193,7 @@
         submitAjax(form);
       }, false);
     });
+
   })();
 </script>
 
